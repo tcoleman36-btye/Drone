@@ -32,3 +32,5 @@ public:
    ~Camera();
    
 };
+
+#endif

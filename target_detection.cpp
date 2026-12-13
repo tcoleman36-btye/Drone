@@ -1,10 +1,10 @@
 #include "target_detection.hpp"
 #include <iostream>
 
-//minimum number of red pixels
+//this reduces false detections from noise.
 const int MIN_RED_PIXELS = 100;
 
-//detects the red target
+//This looks for a red target, once it spots it, the system will calculate the center so the drone can move twoards it 
 TargetInfo detectRedTarget(const cv::Mat& frame) {
 
     TargetInfo target;
@@ -12,6 +12,11 @@ TargetInfo detectRedTarget(const cv::Mat& frame) {
     //Check if the image is valid.
     if (frame.empty()) {
         std::cerr << "Error: empty camera frame.\n";
+        return target;
+    }
+
+    if (frame.channels() != 3) {
+        std::cerr << "Error: Expected a 3-channel color image.\n";
         return target;
     }
 
@@ -37,7 +42,7 @@ TargetInfo detectRedTarget(const cv::Mat& frame) {
     cv::Mat greenThreshold;
     cv::Mat blueThreshold;
 
-    cv::compare(red, 150, redThreshold, cv::CMP_GT);
+    cv::compare(red, 100, redThreshold, cv::CMP_GT);
 
     cv::compare(
         redFloat,
@@ -73,6 +78,11 @@ TargetInfo detectRedTarget(const cv::Mat& frame) {
 
     // Calculate image coverage
     int totalPixels = frame.rows * frame.cols;
+
+    if (totalPixels <= 0) {
+         std::cerr << "Error: invalid image dimensions.\n";
+          return target;
+    }
 
     target.coverage = static_cast<double>(target.redPixelCount) /totalPixels;
 

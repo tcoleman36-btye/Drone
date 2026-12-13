@@ -15,6 +15,6 @@ struct TargetInfo {
     int redPixelCount = 0;
 };
 
-TargetInfo detectRedTarget(const cv:Mat& frame);
+TargetInfo detectRedTarget(const cv::Mat& frame);
 
 #endif 

@@ -26,6 +26,8 @@ bool Camera::start(int cameraIndex) {
 
 //open video file for testing
 bool Camera::startVideo(const std::string& videoPath) {
+    capture.release();
+    cameraRunning = false;
     capture.open(videoPath);
 
     if (!capture.isOpened()) {
