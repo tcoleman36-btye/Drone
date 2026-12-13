@@ -1,3 +1,4 @@
+
 // Original code it's base on: drone_test2.cpp
 //date: December 12, 2026
 //purpose: To make it so that we can test the code with a real drone.
@@ -7,6 +8,7 @@
 #include "state_machine.hpp"
 #include "sensor_manager.hpp"
 #include "flight_controller.hpp"
+//flight controller is a placeholder untill we buide the phsyical drone. 
 
 #include <opencv2/core.hpp>
 #include <atomic>
@@ -24,10 +26,11 @@ void handleSignal(int signal) {
 }
 
 // Autonomous detection settings.
-constexpr int ALIGN_TOLERANCE = 15;
-constexpr int REQUIRED_DETECTION_FRAMES = 5;
-constexpr double CLOSE_TARGET_COVERAGE = 0.15;
-constexpr int CAMERA_FAILURE_LIMIT = 10;
+const int ALIGN_TOLERANCE = 15;
+const int REQUIRED_DETECTION_FRAMES = 5;
+const double CLOSE_TARGET_COVERAGE = 0.15;
+const int CAMERA_FAILURE_LIMIT = 10;
+const double FULL_ROTATION = 6.283185307179586;
 
 int main() {
 
@@ -40,9 +43,13 @@ int main() {
     std::cout << "Team Icarus\n";
     std::cout << "==============================\n";
 
-    // Camera and target detection.
+    // Camera, sensors and flightcontroller
     Camera camera;
-    TargetDetection detector;
+    SensorManager sensors;
+    FlightController flightController;
+
+    double previousYaw = 0.0;
+    double rotationProgress = 0.0;
 
     // Starts the Raspberry Pi camera.
     std::cout << "Starting Camera...\n";
@@ -64,13 +71,19 @@ int main() {
 
     bool targetDetected = false;
 
+    static RobotState previousState = RobotState::TAKEOFF;
+
     // Main loop
     while (running) {
 
         cv::Mat frame;
 
+        bool frameAvailable = camera.read(frame);
+
+        TargetInfo target;
+
         // Captures camera image.
-        if (!camera.read(frame)) {
+        if (!frameAvailable) {
 
             cameraFailureCount++;
 
@@ -78,27 +91,30 @@ int main() {
                       << cameraFailureCount << "/"
                       << CAMERA_FAILURE_LIMIT << "\n";
 
+            detectionFrames = 0;
+            targetDetected = false;
+
             if (cameraFailureCount >= CAMERA_FAILURE_LIMIT) {
 
                 std::cerr << "Camera failure limit reached.\n";
-                
+
                 //Emergency is our fail safe incase things go off the railsa.
                 droneState = RobotState::EMERGENCY;
+
+                std::cerr << "EMERGENCY STATE ACTIVATED!\n";
             }
 
             std::this_thread::sleep_for(
                 std::chrono::milliseconds(100)
             );
 
-            if (droneState != RobotState::EMERGENCY)
-                continue;
         }
         else {
 
             cameraFailureCount = 0;
 
             // Detect red targets. (IMPORTANT)
-            TargetInfo target = detector.detect(frame);
+            target = detectRedTarget(frame);
 
             // Confirms target detection over multiple frames.
             if (target.detected) {
@@ -120,31 +136,95 @@ int main() {
             if (!targetDetected && previousDetection) {
                 std::cout << "Lost Target!\n";
             }
+        }
 
-            // Calculates the target's position.
-            int width = frame.cols;
-            int centerX = target.centerX;
+        
+        // This will allow EMERGENCY to execute when the camera fails
+        if (frameAvailable || droneState == RobotState::EMERGENCY) {
 
-            int targetErrorX = centerX - (width / 2);
-
-            // Autonomous state machine.
             switch (droneState) {
 
                 // TAKEOFF
-                case RobotState::TAKEOFF:
+                case RobotState::TAKEOFF: {
 
-                    // Requires verified flight-controller altitude telemetry and takeoff control.
-                    std::cout << "TAKEOFF: Waiting for flight-controller integration.\n";
+                    if (!flightController.isConnected()) {
+                        std::cerr << "Flight Controller not connected!\n";
+                        droneState = RobotState::EMERGENCY;
+                        break;
+                    }
+
+                    if (!sensors.isAltitudeValid()) {
+                        std::cerr << "Altitude telemetry unavailable!\n";
+                        droneState = RobotState::EMERGENCY;
+                        break;
+                    }
+
+                    {
+                        SensorData data = sensors.getSensorData();
+                        const double TAKEOFF_ALTITUDE = 1.0;
+
+                        if (data.altitude >= TAKEOFF_ALTITUDE) {
+
+                            // ⭐ Check orientation before using yaw.
+                            if (!sensors.isOrientationValid()) {
+                                std::cerr << "Yaw telemetry unavailable!\n";
+                                droneState = RobotState::EMERGENCY;
+                                break;
+                            }
+
+                            previousYaw = data.yaw;
+                            rotationProgress = 0.0;
+
+                            droneState = RobotState::ROTATE;
+
+                            std::cout << "Takeoff altitude reached!\n";
+                            std::cout << "Automatic rotation activated...\n";
+                        }
+                        else {
+                            std::cout << "TAKEOFF: Monitoring climb.\n";
+                        }
+                    }
 
                     break;
+                }
 
                 // ROTATE
-                case RobotState::ROTATE:
+                case RobotState::ROTATE: {
 
-                    // Requires verified yaw telemetry and flight-controller rotation commands.
-                    std::cout << "ROTATE: Waiting for flight-controller integration.\n";
+                    if (!sensors.isOrientationValid()) {
+                        std::cerr << "Yaw telemetry unavailable!\n";
+                        droneState = RobotState::EMERGENCY;
+                        break;
+                    }
+
+                    {
+                        SensorData data = sensors.getSensorData();
+                        double currentYaw = data.yaw;
+
+                        //calculates yaw changes
+                        double yawChange = std::atan2(
+                            std::sin(currentYaw - previousYaw),
+                            std::cos(currentYaw - previousYaw)
+                        );
+
+                        //accumulate rotation progress
+                        rotationProgress += std::abs(yawChange);
+                        previousYaw = currentYaw;
+
+                        if (rotationProgress >= FULL_ROTATION) {
+
+                            droneState = RobotState::SEARCH;
+
+                            std::cout << "Rotation successful!\n";
+                            std::cout << "Searching for Red Target...\n";
+                        }
+                        else {
+                            std::cout << "ROTATE: Monitoring rotation progress.\n";
+                        }
+                    }
 
                     break;
+                }
 
                 // SEARCH
                 case RobotState::SEARCH:
@@ -172,7 +252,7 @@ int main() {
                     break;
 
                 // ALIGN
-                case RobotState::ALIGN:
+                case RobotState::ALIGN: {
 
                     if (!targetDetected) {
 
@@ -182,6 +262,8 @@ int main() {
 
                         break;
                     }
+
+                    int targetErrorX = target.centerX - (frame.cols / 2);
 
                     if (std::abs(targetErrorX) <= ALIGN_TOLERANCE) {
 
@@ -199,9 +281,10 @@ int main() {
                     }
 
                     break;
+                }
 
                 // APPROACH
-                case RobotState::APPROACH:
+                case RobotState::APPROACH: {
 
                     if (!targetDetected) {
 
@@ -213,41 +296,57 @@ int main() {
                     }
 
                     {
+                        //find target horizontal position
+                        int targetErrorX = target.centerX - (frame.cols / 2);
 
-                        // Calculates target coverage.
-                        double targetCoverage = target.coverage;
-
-                        // Checks target alignment.
-                        bool targetCentered =
-                            std::abs(targetErrorX) <= ALIGN_TOLERANCE * 2;
-
-                        // Check the target's size, once it's close enought it will slowly land.
-                        bool closeEnough =
-                            targetCoverage >= CLOSE_TARGET_COVERAGE;
-
-                        if (closeEnough && targetCentered) {
+                        //check if target close enough and reasonably centered
+                        if (target.coverage >= CLOSE_TARGET_COVERAGE &&
+                            std::abs(targetErrorX) <= ALIGN_TOLERANCE * 2) {
 
                             droneState = RobotState::DESCEND;
 
-                            std::cout << "Target is close and centered!\n";
-
-                            std::cout << "Landing sequence requested.\n";
+                            std::cout << "Target is close enough, preparing to descend.\n";
                         }
                         else {
+                            std::cout << "APPROACH: Moving Towards the target.\n";
 
-                            std::cout << "Approach conditions not yet met.\n";
+                            if (targetErrorX < 0) {
+                                std::cout << "Target is left of center.\n";
+                            }
+                            else if (targetErrorX > 0) {
+                                std::cout << "Target is right of center.\n";
+                            }
+                            else {
+                                std::cout << "Target is centered.\n";
+                            }
                         }
                     }
 
                     break;
+                }
 
                 // DESCEND
-                case RobotState::DESCEND:
+                case RobotState::DESCEND: {
 
-                    // Original Webots descent logic must be adapted to verified flight-controller telemetry and landing commands.
-                    std::cout << "DESCEND: Waiting for landing interface.\n";
+                    //check if altitude telemetry is available
+                    if (!sensors.isAltitudeValid()) {
+
+                        std::cerr << "Altitude telemetry unavailable!\n";
+
+                        droneState = RobotState::EMERGENCY;
+
+                        break;
+                    }
+
+                    SensorData data = sensors.getSensorData();
+
+                    std::cout << "DESCEND: Monitoring altitude.\n";
+
+                    std::cout << "Actual Altitude: "
+                              << data.altitude << " m\n";
 
                     break;
+                }
 
                 // LANDED
                 case RobotState::LANDED:
@@ -259,20 +358,32 @@ int main() {
                     break;
 
                 // EMERGENCY
-                case RobotState::EMERGENCY:
+                case RobotState::EMERGENCY: {
 
-                    std::cerr << "EMERGENCY STATE ACTIVATED!\n";
+                    std::cerr << "EMERGENCY: Flight safety condition triggered!\n";
 
-                    // This only stops the companion program. It does NOT perform an emergency landing.
-                    running = false;
+                    // ⭐ Use the actual FlightController object.
+                    if (!flightController.isConnected()) {
+                        std::cerr << "Flight Controller is unavailable!\n";
+                        break;
+                    }
+
+                    if (!sensors.isAltitudeValid()) {
+                        std::cerr << "Altitude telemetry is unavailable!\n";
+                        break;
+                    }
+
+                    SensorData data = sensors.getSensorData();
+
+                    std::cout << "Emergency landing: Monitoring altitude.\n";
+                    std::cout << "Actual Altitude: " << data.altitude << " m\n";
 
                     break;
+                }
             }
         }
 
         // Display the state changes.
-        static RobotState previousState = RobotState::TAKEOFF;
-
         if (droneState != previousState) {
 
             std::cout << "State changed: "
