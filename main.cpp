@@ -4,12 +4,16 @@
 //purpose: To make it so that we can test the code with a real drone.
 
 
+// Original code it's base on: drone_test2.cpp
+//date: December 12, 2026
+//purpose: To make it so that we can test the code with a real drone.
+
 #include "camera.hpp"
 #include "target_detection.hpp"
 #include "state_machine.hpp"
 #include "sensor_manager.hpp"
 #include "flight_controller.hpp"
-// Flight controller is a placeholder until we build the physical drone.
+//flight controller is a placeholder untill we buide the phsyical drone. 
 
 #include <opencv2/core.hpp>
 #include <opencv2/highgui.hpp>
@@ -20,15 +24,16 @@
 #include <iostream>
 #include <thread>
 #include <cmath>
+#include <string>
 
 // Shutdown control
 static std::atomic<bool> running(true);
 
-void handleSignal(int) {
+void handleSignal(int signal) {
     running = false;
 }
 
-// Autonomous the detection settings.
+// Autonomous detection settings.
 const int ALIGN_TOLERANCE = 15;
 const int REQUIRED_DETECTION_FRAMES = 5;
 const double CLOSE_TARGET_COVERAGE = 0.15;
@@ -41,20 +46,18 @@ int main() {
     std::signal(SIGTERM, handleSignal);
 
     std::cout << "==============================\n";
-    std::cout << "Real-Time Red Target Detection\n";
+    std::cout << "Autonomous Drone Controller\n";
     std::cout << "Raspberry Pi Zero 2 W\n";
     std::cout << "Team Icarus\n";
     std::cout << "==============================\n";
-
-    // Camera, sensors and flight controller
+    
+    // Camera, sensors and flightcontroller
     Camera camera;
     SensorManager sensors;
     FlightController flightController;
 
-    // Target detection variables
-    int detectionFrames = 0;
-    int cameraFailureCount = 0;
-    bool targetDetected = false;
+    double previousYaw = 0.0;
+    double rotationProgress = 0.0;
 
     // Starts the Raspberry Pi camera.
     std::cout << "Starting Camera...\n";
@@ -65,17 +68,27 @@ int main() {
     }
 
     std::cout << "Camera started successfully!\n";
-    std::cout << "Real-time detection active.\n";
-    std::cout << "Press Q to quit.\n";
 
-    // Main camera loop
+    // This code is base on the orginal Weebot Code I worked on for the simulations
+    RobotState droneState = RobotState::TAKEOFF;
+
+     // Target detection
+    int detectionFrames = 0;
+    int cameraFailureCount = 0;
+    bool targetDetected = false;
+
+    static RobotState previousState = RobotState::TAKEOFF;
+
+    //main Loop
     while (running) {
 
         cv::Mat frame;
 
-        // Captures camera image.
         bool frameAvailable = camera.read(frame);
 
+        TargetInfo target;
+
+          // Captures camera image.
         if (!frameAvailable) {
 
             cameraFailureCount++;
@@ -88,140 +101,409 @@ int main() {
             targetDetected = false;
 
             if (cameraFailureCount >= CAMERA_FAILURE_LIMIT) {
+
                 std::cerr << "Camera failure limit reached.\n";
-                break;
+                
+                //Emergency is our fail safe incase things go off the railsa.
+                droneState = RobotState::EMERGENCY;
+
+                std::cerr << "EMERGENCY STATE ACTIVATED!\n";
             }
 
             std::this_thread::sleep_for(
                 std::chrono::milliseconds(100)
             );
 
-            continue;
-        }
-
-        cameraFailureCount = 0;
-
-        // Detect red targets.
-        TargetInfo target = detectRedTarget(frame);
-
-        // Confirms detection over multiple consecutive frames.
-        if (target.detected) {
-            detectionFrames++;
         }
         else {
-            detectionFrames = 0;
-        }
 
-        bool previousDetection = targetDetected;
+            cameraFailureCount = 0;
 
-        targetDetected =
-            detectionFrames >= REQUIRED_DETECTION_FRAMES;
+             // Detect a red target.
+            target = detectRedTarget(frame);
 
-        // Draw a circle around the detected target's center.
-        if (target.detected) {
-
-            cv::circle(
-                frame,
-                cv::Point(target.centerX, target.centerY),
-                8,
-                cv::Scalar(0, 255, 0),
-                -1
-            );
-        }
-
-        // Display detection status.
-        if (targetDetected) {
-
-            cv::putText(
-                frame,
-                "RED TARGET CONFIRMED",
-                cv::Point(20, 35),
-                cv::FONT_HERSHEY_SIMPLEX,
-                0.8,
-                cv::Scalar(0, 255, 0),
-                2
-            );
-
-            if (!previousDetection) {
-
-                std::cout << "Red Target Detected!\n";
-
-                std::cout << "Center X: "
-                          << target.centerX << "\n";
-
-                std::cout << "Center Y: "
-                          << target.centerY << "\n";
-
-                std::cout << "Red Pixels: "
-                          << target.redPixelCount << "\n";
-
-                std::cout << "Coverage: "
-                          << target.coverage << "\n";
+            // Confirms target detection over multiple frames.
+            if (target.detected) {
+                detectionFrames++;
             }
-        }
-        else {
+            else {
+                detectionFrames = 0;
+            }
 
-            cv::putText(
-                frame,
-                "Searching for red target...",
-                cv::Point(20, 35),
-                cv::FONT_HERSHEY_SIMPLEX,
-                0.8,
-                cv::Scalar(0, 0, 255),
-                2
-            );
+            bool previousDetection = targetDetected;
 
-            if (previousDetection) {
+            targetDetected =
+                detectionFrames >= REQUIRED_DETECTION_FRAMES;
+
+            if (targetDetected && !previousDetection) {
+                std::cout << "Red Target Detected!\n";
+            }
+
+            if (!targetDetected && previousDetection) {
                 std::cout << "Lost Target!\n";
             }
         }
 
-        // Display target information.
-        if (target.detected) {
+         // This will allow EMERGENCY to execute when the camera fails
+        if (frameAvailable || droneState == RobotState::EMERGENCY) {
 
-            std::string centerText = "Center: (" + std::to_string(target.centerX) + ", " + std::to_string(target.centerY) + ")";
+            switch (droneState) {
+
+                //Takeoff
+                case RobotState::TAKEOFF: {
+
+                    if (!flightController.isConnected()) {
+                        std::cerr << "Flight Controller not connected!\n";
+                        droneState = RobotState::EMERGENCY;
+                        break;
+                    }
+
+                    if (!sensors.isAltitudeValid()) {
+                        std::cerr << "Altitude telemetry unavailable!\n";
+                        droneState = RobotState::EMERGENCY;
+                        break;
+                    }
+
+                    {
+                        SensorData data = sensors.getSensorData();
+                        const double TAKEOFF_ALTITUDE = 1.0;
+
+                        if (data.altitude >= TAKEOFF_ALTITUDE) {
+
+                            if (!sensors.isOrientationValid()) {
+                                std::cerr << "Yaw telemetry unavailable!\n";
+                                droneState = RobotState::EMERGENCY;
+                                break;
+                            }
+
+                            previousYaw = data.yaw;
+                            rotationProgress = 0.0;
+
+                            droneState = RobotState::ROTATE;
+
+                            std::cout << "Takeoff altitude reached!\n";
+                            std::cout << "Automatic rotation activated...\n";
+                        }
+                        else {
+                            std::cout << "TAKEOFF: Monitoring climb.\n";
+                        }
+                    }
+
+                    break;
+                }
+
+                //Rotation
+                case RobotState::ROTATE: {
+
+                    if (!sensors.isOrientationValid()) {
+                        std::cerr << "Yaw telemetry unavailable!\n";
+                        droneState = RobotState::EMERGENCY;
+                        break;
+                    }
+
+                    {
+                        SensorData data = sensors.getSensorData();
+                        double currentYaw = data.yaw;
+
+                        double yawChange = std::atan2(
+                            std::sin(currentYaw - previousYaw),
+                            std::cos(currentYaw - previousYaw)
+                        );
+
+                        rotationProgress += std::abs(yawChange);
+                        previousYaw = currentYaw;
+
+                        if (rotationProgress >= FULL_ROTATION) {
+
+                            droneState = RobotState::SEARCH;
+
+                            std::cout << "Rotation successful!\n";
+                            std::cout << "Searching for Red Target...\n";
+                        }
+                        else {
+                            std::cout << "ROTATE: Monitoring rotation progress.\n";
+                        }
+                    }
+
+                    break;
+                }
+
+                //Search
+                case RobotState::SEARCH:
+
+                    if (targetDetected) {
+
+                        droneState = RobotState::TARGET_FOUND;
+
+                        std::cout << "Target Found! Stopping search.\n";
+                    }
+                    else {
+
+                        std::cout << "Searching for red target...\n";
+                    }
+
+                    break;
+                    
+                //Target Found
+                case RobotState::TARGET_FOUND:
+
+                    std::cout << "Preparing to align with target.\n";
+
+                    droneState = RobotState::ALIGN;
+
+                    break;
+
+                //Align
+                case RobotState::ALIGN: {
+
+                    if (!targetDetected) {
+
+                        droneState = RobotState::SEARCH;
+
+                        std::cout << "Target lost. Searching again.\n";
+
+                        break;
+                    }
+
+                    int targetErrorX = target.centerX - (frame.cols / 2);
+
+                    if (std::abs(targetErrorX) <= ALIGN_TOLERANCE) {
+
+                        droneState = RobotState::APPROACH;
+
+                        std::cout << "Target centered!\n";
+                    }
+                    else if (targetErrorX < 0) {
+
+                        std::cout << "Target is left of center.\n";
+                    }
+                    else {
+
+                        std::cout << "Target is right of center.\n";
+                    }
+
+                    break;
+                }
+
+                //apprach
+                case RobotState::APPROACH: {
+
+                    if (!targetDetected) {
+
+                        droneState = RobotState::SEARCH;
+
+                        std::cout << "Target lost during approach.\n";
+
+                        break;
+                    }
+
+                    {
+                        int targetErrorX = target.centerX - (frame.cols / 2);
+
+                        if (target.coverage >= CLOSE_TARGET_COVERAGE &&
+                            std::abs(targetErrorX) <= ALIGN_TOLERANCE * 2) {
+
+                            droneState = RobotState::DESCEND;
+
+                            std::cout << "Target is close enough, preparing to descend.\n";
+                        }
+                        else {
+                            std::cout << "APPROACH: Moving Towards the target.\n";
+
+                            if (targetErrorX < 0) {
+                                std::cout << "Target is left of center.\n";
+                            }
+                            else if (targetErrorX > 0) {
+                                std::cout << "Target is right of center.\n";
+                            }
+                            else {
+                                std::cout << "Target is centered.\n";
+                            }
+                        }
+                    }
+
+                    break;
+                }
+
+                //Descends to target
+                case RobotState::DESCEND: {
+
+                    if (!sensors.isAltitudeValid()) {
+
+                        std::cerr << "Altitude telemetry unavailable!\n";
+
+                        droneState = RobotState::EMERGENCY;
+
+                        break;
+                    }
+
+                    SensorData data = sensors.getSensorData();
+
+                    std::cout << "DESCEND: Monitoring altitude.\n";
+
+                    std::cout << "Actual Altitude: "
+                              << data.altitude << " m\n";
+
+                    break;
+                }
+
+                //Lands
+                case RobotState::LANDED:
+
+                    std::cout << "Drone landed.\n";
+
+                    running = false;
+
+                    break;
+
+                case RobotState::EMERGENCY: {
+
+                    std::cerr << "EMERGENCY: Flight safety condition triggered!\n";
+
+                    if (!flightController.isConnected()) {
+                        std::cerr << "Flight Controller is unavailable!\n";
+                        break;
+                    }
+
+                    if (!sensors.isAltitudeValid()) {
+                        std::cerr << "Altitude telemetry is unavailable!\n";
+                        break;
+                    }
+
+                    SensorData data = sensors.getSensorData();
+
+                    std::cout << "Emergency landing: Monitoring altitude.\n";
+                    std::cout << "Actual Altitude: " << data.altitude << " m\n";
+
+                    break;
+                }
+            }
+        }
+
+        if (droneState != previousState) {
+
+            std::cout << "State changed: "
+                      << stateName(droneState)
+                      << "\n";
+
+            previousState = droneState;
+        }
+
+        //This is the set up for the live camera for the drone
+        if (frameAvailable) {
+
+            if (target.detected) {
+
+                cv::circle(
+                    frame,
+                    cv::Point(target.centerX, target.centerY),
+                    8,
+                    cv::Scalar(0, 255, 0),
+                    -1
+                );
+
+                std::string centerText =
+                    "Center: (" +
+                    std::to_string(target.centerX) +
+                    ", " +
+                    std::to_string(target.centerY) +
+                    ")";
+
+                cv::putText(
+                    frame,
+                    centerText,
+                    cv::Point(20, 70),
+                    cv::FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    cv::Scalar(255, 255, 255),
+                    2
+                );
+
+                std::string coverageText =
+                    "Coverage: " +
+                    std::to_string(target.coverage * 100.0) +
+                    "%";
+
+                cv::putText(
+                    frame,
+                    coverageText,
+                    cv::Point(20, 100),
+                    cv::FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    cv::Scalar(255, 255, 255),
+                    2
+                );
+            }
+
+            if (targetDetected) {
+
+                cv::putText(
+                    frame,
+                    "RED TARGET CONFIRMED",
+                    cv::Point(20, 35),
+                    cv::FONT_HERSHEY_SIMPLEX,
+                    0.8,
+                    cv::Scalar(0, 255, 0),
+                    2
+                );
+            }
+            else {
+
+                cv::putText(
+                    frame,
+                    "Searching for red target...",
+                    cv::Point(20, 35),
+                    cv::FONT_HERSHEY_SIMPLEX,
+                    0.8,
+                    cv::Scalar(0, 0, 255),
+                    2
+                );
+            }
+
+            std::string stateText =
+                "State: " + stateName(droneState);
 
             cv::putText(
                 frame,
-                centerText,
-                cv::Point(20, 70),
+                stateText,
+                cv::Point(20, 140),
                 cv::FONT_HERSHEY_SIMPLEX,
                 0.6,
-                cv::Scalar(255, 255, 255),
+                cv::Scalar(255, 255, 0),
                 2
             );
 
-            std::string coverageText = "Coverage: " + std::to_string(target.coverage);
+            cv::imshow("Real-Time Red Detection", frame);
 
-            cv::putText(
-                frame,
-                coverageText,
-                cv::Point(20, 100),
-                cv::FONT_HERSHEY_SIMPLEX,
-                0.6,
-                cv::Scalar(255, 255, 255),
-                2
-            );
+            int key = cv::waitKey(1);
+
+            //Use q to turn off the live Camera
+            if (key == 'q' || key == 'Q') {
+                running = false;
+            }
+
+            if (key == ' ' &&
+                droneState != RobotState::LANDED &&
+                droneState != RobotState::EMERGENCY) {
+
+                droneState = RobotState::EMERGENCY;
+
+                std::cerr << "EMERGENCY STATE ACTIVATED!\n";
+            }
         }
 
-        //SInce the drone is going to be moving to the target, this will make the detection appear in real time.
-        cv::imshow("Real-Time Red Detection", frame);
-
-        // this will Check keyboard input once per frame.
-        int key = cv::waitKey(1);
-
-        if (key == 'q' || key == 'Q') {
-            running = false;
-            break;
-        }
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(50)
+        );
     }
 
-    // Camera cleanup.
     camera.stop();
 
     cv::destroyAllWindows();
 
-    std::cout << "Real-time detection stopped.\n";
+    flightController.disconnect();
+
+    std::cout << "Autonomous program stopped.\n";
 
     return 0;
 }
