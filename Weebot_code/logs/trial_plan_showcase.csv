@@ -1,0 +1,6 @@
+trial,controller,start_dx,start_dy,start_yaw,wind,dim_light,forced_lost_pad,record
+1,vision,-1.495,-0.128,-2.662,0,0,0,1
+2,baseline,-0.807,1.264,0.361,0,0,0,1
+3,vision,-0.392,1.448,-0.267,1,1,0,1
+4,vision,1.07,-1.051,1.282,0,0,1,1
+5,mission,0,0,0,0,0,0,1

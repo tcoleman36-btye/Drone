@@ -1,0 +1,7 @@
+# Python packages for the simulation scripts (Python 3.12).
+#   analyze_trials.py  -> pandas, matplotlib
+#   make_demo.py       -> pillow (and FFmpeg on PATH)
+# make_trial_plan.py and make_urban_world.py use the standard library only.
+pandas>=2.0
+matplotlib>=3.7
+pillow>=10.0
