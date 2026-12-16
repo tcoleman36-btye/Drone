@@ -3,11 +3,6 @@
 //date: December 12, 2026
 //purpose: To make it so that we can test the code with a real drone.
 
-
-// Original code it's base on: drone_test2.cpp
-//date: December 12, 2026
-//purpose: To make it so that we can test the code with a real drone.
-
 #include "camera.hpp"
 #include "target_detection.hpp"
 #include "state_machine.hpp"

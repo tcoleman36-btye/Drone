@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.16)
+project(icarus_pi_controller CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(OpenCV REQUIRED)
+find_package(Threads REQUIRED)
+
+# Shared modules used by both programs
+add_library(icarus_core STATIC
+    camera.cpp
+    target_detection.cpp
+    sensor_manager.cpp
+    flight_controller.cpp
+)
+target_include_directories(icarus_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(icarus_core PUBLIC ${OpenCV_LIBS} Threads::Threads)
+
+# Flight software: state machine loop
+add_executable(icarus main.cpp)
+target_link_libraries(icarus PRIVATE icarus_core)
+
+# Detection test on Videos/test_video.mp4 (run from this folder)
+add_executable(test_detection test_detection.cpp)
+target_link_libraries(test_detection PRIVATE icarus_core)
