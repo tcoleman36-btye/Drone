@@ -34,11 +34,3 @@ Click the 3D view first, then use these keys:
 | `recordings/`, `video/` | Generated recordings and demo video (git-ignored) |
 | `setup/` | Windows setup script |
 | `requirements.txt` | Python packages for the scripts |
-
-Documentation:
-- [Architecture](../docs/architecture.md): control loop, planner, wind model, trial pipeline
-- [Installation](../docs/installation.md): requirements, building the controllers, troubleshooting
-- [Usage](../docs/usage.md): demos, trials, filming, scenarios, debugging
-- [Testing](../docs/testing.md): evaluation method and results
-- [Reference](../docs/reference.md): script options, environment variables, CSV formats, tunables
-- [Controller notes](../docs/controller-notes.md): tuning history and test results
